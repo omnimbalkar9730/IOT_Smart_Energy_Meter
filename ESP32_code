@@ -1,0 +1,158 @@
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <Wire.h>
+#include <Adafruit_INA219.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// WiFi details
+const char* ssid = "OnePlus Nord CE4";
+const char* password = "123456789";
+
+// ThingSpeak Write API Key
+String apiKey = "0B7L7VEI9PPJSCU5";
+
+// OLED settings
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+
+Adafruit_SSD1306 display(
+  SCREEN_WIDTH, SCREEN_HEIGHT,
+  &Wire, OLED_RESET
+);
+
+// INA219
+Adafruit_INA219 ina219(0x40);
+
+unsigned long previousMillis = 0;
+const unsigned long interval = 20000;
+
+void setup() {
+
+  Serial.begin(115200);
+  Wire.begin(21, 22);
+
+  // OLED initialization
+  if (!display.begin(
+      SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("OLED Error!");
+    while (1);
+  }
+
+  // INA219 initialization
+  if (!ina219.begin()) {
+    Serial.println("INA219 Error!");
+    while (1);
+  }
+
+  // WiFi connection
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 10);
+  display.println("Connecting WiFi...");
+  display.display();
+
+  WiFi.begin(ssid, password);
+
+  Serial.print("Connecting to WiFi");
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+  Serial.println("WiFi Connected!");
+  Serial.println(WiFi.localIP());
+}
+
+void loop() {
+
+  float voltage = ina219.getBusVoltage_V();
+  float current = ina219.getCurrent_mA();
+  float power = ina219.getPower_mW() / 1000.0;
+
+  // OLED display
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(10, 0);
+  display.println("SMART ENERGY METER");
+
+  display.drawLine(0, 12, 127, 12, SSD1306_WHITE);
+
+  display.setCursor(0, 19);
+  display.print("Voltage: ");
+  display.print(voltage, 2);
+  display.println(" V");
+
+  display.setCursor(0, 34);
+  display.print("Current: ");
+  display.print(current, 2);
+  display.println(" mA");
+
+  display.setCursor(0, 49);
+  display.print("Power: ");
+  display.print(power, 2);
+  display.println(" W");
+
+  display.display();
+
+  // Upload every 20 seconds
+  if (millis() - previousMillis >= interval ||
+      previousMillis == 0) {
+
+    previousMillis = millis();
+
+    if (WiFi.status() == WL_CONNECTED) {
+
+      WiFiClientSecure client;
+      client.setInsecure();
+
+      HTTPClient https;
+
+      String url =
+        "https://api.thingspeak.com/update?api_key=" +
+        apiKey +
+        "&field1=" + String(voltage, 3) +
+        "&field2=" + String(current, 3) +
+        "&field3=" + String(power, 3);
+
+      if (https.begin(client, url)) {
+
+        int httpCode = https.GET();
+
+        if (httpCode > 0) {
+
+          String response = https.getString();
+
+          Serial.print("ThingSpeak Response: ");
+          Serial.println(response);
+
+          if (response.toInt() > 0) {
+            Serial.println("Data Uploaded Successfully!");
+          } else {
+            Serial.println("Upload rejected!");
+          }
+
+        } else {
+          Serial.println("HTTP Upload Failed!");
+        }
+
+        https.end();
+
+      } else {
+        Serial.println("Connection Failed!");
+      }
+
+    } else {
+      Serial.println("WiFi Disconnected!");
+      WiFi.reconnect();
+    }
+  }
+
+  delay(1000);
+}
